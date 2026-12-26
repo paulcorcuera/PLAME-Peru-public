@@ -73,3 +73,17 @@ python tests/verificar.py --stata "RUTA_AL_EJECUTABLE_DE_STATA" --originales dat
 ~~~
 
 La comparación exige las mismas claves, categorías y marcas. Los valores monetarios admiten una diferencia absoluta de hasta 0,00000001 soles. Esta prueba cubre las filas seleccionadas. La validación de los indicadores completos se hace en Yarpuy.
+
+## Cotejar las bases completas de Stata y Python
+
+Si ya generaste ambas salidas, ejecuta `python tests/comparar.py` desde la raíz para cotejar los 72 padrones y las seis selecciones de febrero. El programa solo lee las salidas locales y los controles de filas y pagos. Usa las mismas dependencias de Python que la preparación. No necesita abrir Stata ni volver a descargar originales.
+
+| Alcance | Comando |
+|---|---|
+| Un mes | `python tests/comparar.py 202501` |
+| Doce padrones y la selección anual | `python tests/comparar.py 202501 202512` |
+| Solo la selección de febrero | `python tests/comparar.py --febrero 2025` |
+
+El intervalo incluye la selección de febrero de cada año completo. Se comparan todas las columnas por las claves de la tabla anterior, incluidos los ceros iniciales, los pagos ausentes y las marcas de selección. Solo los montos admiten la tolerancia de 0,00000001 soles. El programa informa las filas y la máxima diferencia monetaria de cada par. Se detiene con código de error si falta un archivo, hay claves repetidas o encuentra una diferencia.
+
+La lectura se hace en bloques de 50 000 filas. Puedes reducirlos con `--bloque 10000`. Si las filas están en distinto orden, el programa crea un índice temporal en `work/` para ese par y lo elimina al terminar. En ese caso reserva espacio adicional en disco.

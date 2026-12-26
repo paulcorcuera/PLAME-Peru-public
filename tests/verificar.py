@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 
+from comparar import comparar as comparar_archivo
+
 
 RAIZ = Path(__file__).resolve().parents[1]
 PARES = ["uuid_trabajador", "uuid_empresa"]
@@ -120,7 +122,14 @@ def ejecutar(raiz, anio, stata):
 
 def verificar(raiz, anio, comparar, ficticios):
     nombres = [f"puestos_{anio}{mes:02}" for mes in range(1, 13)] + [f"febrero_{anio}"]
+    with (raiz / "spec/controles.csv").open(encoding="utf-8") as f:
+        controles = {f"puestos_{r['mes']}": (int(r["puestos"]), int(r["salarios_validos"]))
+                     for r in csv.DictReader(f)}
     for nombre in nombres:
+        if comparar:
+            comparar_archivo(raiz, nombre, bloque=3 if ficticios else 5000, control=controles.get(nombre))
+            if not ficticios:
+                continue
         mensual = nombre.startswith("puestos")
         numericas = (["mes", "fila_csv", "remuneracion", "uuid_incompleto", "uuid_repetido",
                       "elegible", "principal", "principal_incierto"] if mensual else
@@ -129,10 +138,13 @@ def verificar(raiz, anio, comparar, ficticios):
         tabla = pd.read_csv(raiz / f"output/python/{nombre}.csv", dtype="str", keep_default_na=False)
         for col in numericas:
             tabla[col] = pd.to_numeric(tabla[col])
-        if comparar:
-            otra = pd.read_stata(raiz / f"output/stata/{nombre}.dta", convert_categoricals=False)
-            pd.testing.assert_frame_equal(tabla, otra, check_dtype=False, rtol=0, atol=1e-8)
-        if ficticios and mensual:
+        claves = ["mes", "fila_csv"] if mensual else ["anio", *PARES]
+        assert len(tabla) and not tabla.duplicated(claves).any()
+        if mensual:
+            assert (len(tabla), tabla.remuneracion.count()) == controles[nombre]
+        if not ficticios:
+            continue
+        if mensual:
             assert tabla.loc[tabla.uuid_trabajador.eq("01") & tabla.principal.eq(1),
                              "uuid_empresa"].item() == "10"
             assert tabla.principal_incierto[:10].tolist() == [0, 0, 0, 1, 1, 0, 1, 1, 1, 1]
@@ -142,14 +154,53 @@ def verificar(raiz, anio, comparar, ficticios):
             if nombre.endswith("03"):
                 assert tabla.remuneracion.tail(2).isna().all()
                 assert tabla.uuid_incompleto.tail(2).tolist() == [1, 0]
-        elif ficticios:
+        else:
             seleccion = tabla.set_index("uuid_trabajador")
             assert seleccion.index.tolist() == ["01", "03", "07", "08", "08"]
             assert tabla.empate_anual.tolist() == [1, 0, 0, 0, 0]
             assert tabla.primero_anual.tolist() == [1, 1, 0, 0, 1]
             assert tabla.primero_febrero.tolist() == [1, 1, 1, 1, 0]
             assert tabla.pago_anual.tolist() == [1203, 1440, 125, 125, 2760]
+    if comparar and ficticios:
+        probar_desorden(raiz, anio)
     print(f"Verificados los doce meses y febrero de {anio}.", flush=True)
+
+
+def probar_desorden(raiz, anio):
+    """Alterar solo las copias ficticias para comprobar reordenamiento y detección de errores."""
+    for nombre in (f"puestos_{anio}03", f"febrero_{anio}"):
+        ruta = raiz / f"output/python/{nombre}.csv"
+        original = ruta.read_bytes()
+        datos = pd.read_csv(ruta, dtype="str", keep_default_na=False)
+        monto = "remuneracion" if "mes" in datos else "pago_anual"
+        try:
+            datos.iloc[::-1].to_csv(ruta, index=False)
+            n, error = comparar_archivo(raiz, nombre, bloque=3)
+            assert n == len(datos) and error == 0
+            cercano = datos.copy()
+            cercano.loc[0, monto] = str(float(datos.loc[0, monto]) + 1e-9)
+            cercano.to_csv(ruta, index=False)
+            _, error = comparar_archivo(raiz, nombre, bloque=3)
+            assert 0 < error <= 1e-8
+            for campo, valor in [(monto, "99999"), ("uuid_trabajador", "1"), (monto, "")]:
+                alterado = datos.copy()
+                alterado.loc[0, campo] = valor
+                alterado.to_csv(ruta, index=False)
+                exigir_diferencia(raiz, nombre)
+            # La clave repetida está en otro bloque.
+            repetido = pd.concat([datos.iloc[:-1], datos.iloc[:1]], ignore_index=True)
+            repetido.to_csv(ruta, index=False)
+            exigir_diferencia(raiz, nombre)
+        finally:
+            ruta.write_bytes(original)
+
+
+def exigir_diferencia(raiz, nombre):
+    try:
+        comparar_archivo(raiz, nombre, bloque=3)
+    except ValueError:
+        return
+    raise AssertionError(f"No se detectó una alteración de {nombre}")
 
 
 def main():
