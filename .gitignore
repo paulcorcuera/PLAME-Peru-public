@@ -1,0 +1,16 @@
+/data/
+/output/
+/.tools/
+/work/
+/logs/
+*.dta
+*.csv
+!spec/*.csv
+!tests/fixtures/*.csv
+*.log
+*.pyc
+__pycache__/
+.venv/
+.DS_Store
+local.do
+local.toml
